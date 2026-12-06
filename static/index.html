@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="ja" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Easy-Irodori-TTS v1.2 (Colab・Flask版)</title>
+<script>
+  // 画面のちらつきを防ぐため、保存済みの配色を先に反映する
+  try { var t = localStorage.getItem('easy-theme'); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+</script>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header id="hero">
+  <div class="hero-main">
+    <h1>Easy-Irodori-TTS-v1.2 <small>(Google Colab版 / Flask UI)</small></h1>
+    <p>このアプリは、Aratako様が開発されたIrodori-TTSを初心者向けに使いやすくしたものです。標準・Anime・MF（高速）などを切り替えて使用できます。</p>
+  </div>
+  <div class="chips" id="chips" aria-live="polite">
+    <span class="chip" id="chip-device">GPU 確認中…</span>
+    <span class="chip" id="chip-vram"></span>
+    <span class="chip" id="chip-ram"></span>
+    <span class="chip" id="chip-model">モデル：未読み込み</span>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="メニュー">
+  <button role="tab" class="tab active" data-tab="create" aria-selected="true">音声作成</button>
+  <button role="tab" class="tab" data-tab="dict" aria-selected="false">読み辞書</button>
+  <button role="tab" class="tab" data-tab="options" aria-selected="false">オプション設定</button>
+  <button role="tab" class="tab" data-tab="credits" aria-selected="false">クレジット・利用条件</button>
+</nav>
+
+<main>
+<!-- ================= 音声作成 ================= -->
+<section id="tab-create" class="tabpanel">
+  <div class="workspace">
+    <!-- ① -->
+    <div class="panel" id="panel-voice">
+      <h3>① モデル・声を選ぶ</h3>
+      <div class="field">
+        <label for="f-checkpoint">使うモデル</label>
+        <select id="f-checkpoint" data-key="checkpoint"></select>
+        <p class="hint" id="model-note"></p>
+        <p class="warn" id="model-license" hidden></p>
+      </div>
+      <div class="field" id="custom-checkpoint-field" hidden>
+        <label for="f-custom-checkpoint">モデルの場所</label>
+        <input type="text" id="f-custom-checkpoint" data-key="custom_checkpoint" placeholder="例：Aratako/Irodori-TTS-v4.1-Small または /content/…/model.safetensors">
+      </div>
+      <div class="field">
+        <label for="f-mode">声の作り方</label>
+        <select id="f-mode"></select>
+      </div>
+      <div class="field" id="ref-group" hidden>
+        <label>お手本の音声</label>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="お手本の音声を追加">
+          <input type="file" id="ref-input" accept="audio/*" multiple hidden>
+          クリックするか、音声ファイルをここへドロップ
+        </div>
+        <ol class="reflist" id="reflist"></ol>
+        <p class="hint">複数追加すると、上から順につなげて使います。自分の声、または本人の同意を得た声を使用してください。</p>
+      </div>
+      <div class="field" id="caption-group">
+        <label for="f-caption">声・話し方の説明</label>
+        <textarea id="f-caption" data-key="caption" rows="3" placeholder="落ち着いた女性の声で、やわらかく丁寧に話す。"></textarea>
+        <p class="hint">声の高さ・雰囲気・感情を短く指定します。</p>
+        <select id="f-preset" aria-label="説明の入力例"><option value="">説明の入力例を選ぶ…</option></select>
+      </div>
+      <label class="check"><input type="checkbox" id="f-dict-enabled"> 読み辞書を使う</label>
+      <p class="hint">読み方の登録は「読み辞書」タブ。細かな調整は、下の「生成設定」「詳細設定」を開いて行えます。</p>
+    </div>
+
+    <!-- ② -->
+    <div class="panel" id="panel-text">
+      <h3>② 文章・絵文字を入力</h3>
+      <div class="field grow">
+        <label for="f-text">読み上げる文章</label>
+        <textarea id="f-text" data-key="text" rows="7" placeholder="どうもおばんでした。今日はどんな一日でしたか？"></textarea>
+        <p class="hint">読み間違える漢字や名前は、読み辞書で登録できます。（Ctrl+Enter で生成）</p>
+      </div>
+      <p class="hint">挿入したい場所をクリックしてから絵文字を選んでください。選択中の文字は置き換えます。</p>
+      <div class="subtabs" id="emoji-tabs" role="tablist"></div>
+      <div class="emoji-grid" id="emoji-grid"></div>
+      <div class="field">
+        <div class="row between">
+          <label>読み上げに使う文章（読み辞書を反映・確認用）</label>
+          <span class="hint" id="preview-count"></span>
+        </div>
+        <div class="preview" id="dict-preview" aria-live="polite"></div>
+        <button type="button" class="btn small" id="btn-preview">読み辞書を反映した文章を確認</button>
+      </div>
+    </div>
+
+    <!-- ③ -->
+    <div class="panel" id="panel-run">
+      <h3>③ 音声を生成・保存</h3>
+      <div class="row">
+        <button type="button" class="btn primary big grow" id="btn-generate">音声を生成する</button>
+        <button type="button" class="btn danger" id="btn-cancel" hidden>中止</button>
+      </div>
+      <div class="statusbox" id="status" aria-live="polite">文章を入力して生成ボタンを押してください。</div>
+      <div class="progress" id="progress" hidden><div class="bar" id="progress-bar"></div></div>
+
+      <div class="results-head">
+        <b>できあがった音声</b>
+        <span class="hint" id="results-sub"></span>
+      </div>
+      <div class="row wrap tools" id="results-tools" hidden>
+        <a class="btn small" id="btn-zip-all" href="#" download>全てZIPで保存</a>
+        <a class="btn small" id="btn-zip-sel" href="#" download>選択をZIPで保存</a>
+        <button type="button" class="btn small" id="btn-select-all">全選択</button>
+        <button type="button" class="btn small" id="btn-play-all">▶ 続けて再生</button>
+        <button type="button" class="btn small" id="btn-stop-all">■ 停止</button>
+      </div>
+      <ul class="results" id="results"><li class="empty">まだ音声はありません。</li></ul>
+      <div class="field">
+        <label for="f-volume">再生音量：<output id="volume-value">75</output>％</label>
+        <input type="range" id="f-volume" min="0" max="100" step="1" value="75">
+        <p class="hint">このブラウザに記憶します。保存するWAVの音量は変更しません。</p>
+      </div>
+      <label class="check"><input type="checkbox" id="f-autoplay"> 最初の音声ができたら自動で再生する</label>
+      <p class="hint" id="export-note"></p>
+    </div>
+  </div>
+
+  <details class="acc" id="history-acc">
+    <summary>生成の履歴（切り替えてすぐ再生できます）<span class="count" id="history-count"></span></summary>
+    <div class="acc-body"><ul class="history" id="history"><li class="empty">履歴はありません。</li></ul></div>
+  </details>
+
+  <details class="acc" id="acc-generation">
+    <summary>生成設定</summary>
+    <div class="acc-body grid2">
+      <div>
+        <div class="field slider"><label for="f-num_steps">生成の計算回数</label><input type="range" id="f-num_steps" data-key="num_steps" min="1" max="120" step="1"><p class="hint" id="steps-info">多いほど時間がかかります。最初は40で試してください。</p></div>
+        <div class="field slider"><label for="f-num_candidates">生成する候補数</label><input type="range" id="f-num_candidates" data-key="num_candidates" min="1" max="32" step="1"><p class="hint">複数の声を作って聞き比べます。結果は右の一覧に並びます。</p></div>
+        <div class="field slider"><label for="f-speed">話速（倍）</label><input type="range" id="f-speed" min="0.75" max="1.5" step="0.05"><p class="hint">1.00が標準。声の高さを保って速度を変更し、WAVにも反映します。自然さを保つ目安は0.85～1.20です。変更後は再生成してください。</p></div>
+        <div class="field slider"><label for="f-duration_scale">生成する長さの倍率</label><input type="range" id="f-duration_scale" data-key="duration_scale" min="0.5" max="1.5" step="0.01"><p class="hint">1が標準。大きいほど長めに生成します。</p></div>
+        <label class="check"><input type="checkbox" id="f-sequential" data-key="sequential"> 候補を1つずつ生成して、できた順に表示する（おすすめ）</label>
+        <p class="hint">合計の時間はほぼ同じですが、最初の音声をすぐ聞けます。OFFにすると候補をまとめて1回で生成します（お使いのGPUに余裕がある場合は少し速くなることがあります）。</p>
+        <label class="check"><input type="checkbox" id="f-length_check" data-key="length_check"> 長さチェック（実験的・2回生成）</label>
+        <p class="hint">文末に余計な言葉が出たり、同じ部分を繰り返したりするのを抑えます。標準モデル（v4.1-Small）・候補1つ・秒数の指定なしのときだけ働き、該当すると生成時間が約2倍になります。</p>
+      </div>
+      <div>
+        <div class="field"><label for="f-seed_raw">再現用の番号（シード）</label><input type="text" id="f-seed_raw" data-key="seed_raw" inputmode="numeric"><p class="hint">空欄なら毎回ランダムです。候補が複数のときは、2つ目以降は番号を1ずつ足して生成します（結果の一覧に各番号を表示します）。</p></div>
+        <div class="field"><label for="f-seconds_raw">生成する秒数（任意）</label><input type="text" id="f-seconds_raw" data-key="seconds_raw" inputmode="decimal"><p class="hint">通常は空欄で自動推定します。</p></div>
+        <div class="field slider"><label for="f-cfg_scale_text">文章への忠実さ</label><input type="range" id="f-cfg_scale_text" data-key="cfg_scale_text" min="0" max="10" step="0.1"><p class="hint">上げすぎると不自然になる場合があります。</p></div>
+        <div class="field slider"><label for="f-cfg_scale_caption">声の説明の反映度</label><input type="range" id="f-cfg_scale_caption" data-key="cfg_scale_caption" min="0" max="10" step="0.1"><p class="hint">上げすぎると不自然になる場合があります。</p></div>
+        <div class="field slider"><label for="f-cfg_scale_speaker">お手本の声の反映度</label><input type="range" id="f-cfg_scale_speaker" data-key="cfg_scale_speaker" min="0" max="10" step="0.1"><p class="hint">上げすぎると不自然になる場合があります。</p></div>
+      </div>
+    </div>
+  </details>
+
+  <details class="acc" id="acc-advanced">
+    <summary>詳細設定（通常は変更不要）</summary>
+    <div class="acc-body">
+      <div class="subtabs" id="adv-tabs" role="tablist">
+        <button type="button" class="subtab active" data-adv="device">機器・計算方式</button>
+        <button type="button" class="subtab" data-adv="internal">内部補正・追加学習</button>
+      </div>
+      <div id="adv-device" class="adv-panel grid2">
+        <div>
+          <div class="field"><label for="f-model_device">音声生成に使う機器</label><select id="f-model_device" data-key="model_device"></select><p class="hint">cudaはGPU、cpuはCPUを使用します。</p></div>
+          <div class="field"><label for="f-model_precision">音声生成の計算精度</label><select id="f-model_precision" data-key="model_precision"></select><p class="hint">通常は初期値で使ってください。fp16はT4などbf16に弱いGPU向けの実験的な設定で、音が崩れる場合はfp32に戻してください。</p></div>
+          <div class="field"><label for="f-codec_device">音声変換に使う機器</label><select id="f-codec_device" data-key="codec_device"></select></div>
+          <div class="field"><label for="f-codec_precision">音声変換の計算精度</label><select id="f-codec_precision" data-key="codec_precision"></select></div>
+        </div>
+        <div>
+          <div class="field"><label for="f-t_schedule_mode">計算の進め方</label><select id="f-t_schedule_mode" data-key="t_schedule_mode"><option value="linear">標準</option><option value="sway">Sway（実験的）</option></select></div>
+          <div class="field slider"><label for="f-sway_coeff">Swayの調整値</label><input type="range" id="f-sway_coeff" data-key="sway_coeff" min="-1" max="1.5" step="0.1"><p class="hint">Swayを選んだ場合だけ使います。</p></div>
+          <div class="field"><label for="f-cfg_guidance_mode">条件を反映する方式</label><select id="f-cfg_guidance_mode" data-key="cfg_guidance_mode"><option value="independent">個別</option><option value="joint">一括</option><option value="alternating">交互</option></select></div>
+          <label class="check"><input type="checkbox" id="f-context_kv_cache" data-key="context_kv_cache"> 共通の計算結果を再利用する</label>
+          <div class="row wrap"><button type="button" class="btn" id="btn-unload">モデルをメモリから解放</button><button type="button" class="btn" id="btn-refresh-model">モデルの更新を確認</button></div>
+          <p class="hint">ダウンロード済みファイルは残ります。次回生成時に再読み込みします。通常、生成のたびにHugging Faceへ問い合わせることはしません。新しい版を取り込みたいときだけ「更新を確認」を押してください。</p>
+        </div>
+      </div>
+      <div id="adv-internal" class="adv-panel grid3" hidden>
+        <div>
+          <div class="field"><label for="f-cfg_scale_raw">反映度の一括上書き</label><input type="text" id="f-cfg_scale_raw" data-key="cfg_scale_raw"><p class="hint">通常は空欄にしてください。</p></div>
+          <div class="field"><label for="f-speaker_kv_scale_raw">お手本の内部補正値</label><input type="text" id="f-speaker_kv_scale_raw" data-key="speaker_kv_scale_raw"><p class="hint">通常は空欄にしてください。</p></div>
+          <div class="field"><label for="f-max_text_len_raw">文章の処理上限（トークン数）</label><input type="text" id="f-max_text_len_raw" data-key="max_text_len_raw"><p class="hint">通常は空欄にしてください。</p></div>
+          <div class="field"><label for="f-max_caption_len_raw">説明の処理上限（トークン数）</label><input type="text" id="f-max_caption_len_raw" data-key="max_caption_len_raw"><p class="hint">通常は空欄にしてください。</p></div>
+        </div>
+        <div>
+          <div class="field"><label for="f-truncation_factor_raw">ノイズの打ち切り係数</label><input type="text" id="f-truncation_factor_raw" data-key="truncation_factor_raw"><p class="hint">通常は空欄にしてください。</p></div>
+          <div class="field"><label for="f-rescale_k_raw">再スケーリング係数</label><input type="text" id="f-rescale_k_raw" data-key="rescale_k_raw"><p class="hint">通常は空欄にしてください。</p></div>
+          <div class="field"><label for="f-rescale_sigma_raw">再スケーリングの強さ</label><input type="text" id="f-rescale_sigma_raw" data-key="rescale_sigma_raw"><p class="hint">通常は空欄にしてください。</p></div>
+          <div class="field"><label for="f-lora_adapter_raw">LoRAフォルダの場所</label><input type="text" id="f-lora_adapter_raw" data-key="lora_adapter_raw"><p class="hint">通常は空欄にしてください。</p></div>
+        </div>
+        <div>
+          <div class="field"><label for="f-cfg_min_t">条件反映の開始位置</label><input type="number" id="f-cfg_min_t" data-key="cfg_min_t" step="any"><p class="hint">初期値は0.5です。</p></div>
+          <div class="field"><label for="f-cfg_max_t">条件反映の終了位置</label><input type="number" id="f-cfg_max_t" data-key="cfg_max_t" step="any"><p class="hint">初期値は1です。</p></div>
+        </div>
+      </div>
+    </div>
+  </details>
+
+  <details class="acc" id="acc-log">
+    <summary>実行記録（問い合わせ用）</summary>
+    <div class="acc-body">
+      <div class="timings" id="timings"></div>
+      <textarea id="log" readonly rows="10" aria-label="詳しい実行記録"></textarea>
+    </div>
+  </details>
+</section>
+
+<!-- ================= 読み辞書 ================= -->
+<section id="tab-dict" class="tabpanel" hidden>
+  <div class="panel wide">
+    <h2>読み辞書</h2>
+    <p>名前や略語など、読み間違えやすい表記と読み方を登録します。登録内容は再起動しても残ります。</p>
+    <p><b>使い方</b>：表記と読み方を入力 →「登録・更新」→ 音声作成タブで生成。</p>
+    <div class="grid2">
+      <div class="field"><label for="d-word">表記</label><input type="text" id="d-word" placeholder="例：Irodori"><p class="hint">文章の中で置き換えたい文字です。大文字・小文字も区別します。</p></div>
+      <div class="field"><label for="d-reading">読み方</label><input type="text" id="d-reading" placeholder="例：いろどり"><p class="hint">ひらがな・カタカナなどで読み方を書きます。アクセントの指定機能ではありません。</p></div>
+    </div>
+    <div class="row wrap">
+      <span class="hint">入力例（クリックで入力）：</span>
+      <button type="button" class="btn small example" data-w="Irodori" data-r="いろどり">Irodori → いろどり</button>
+      <button type="button" class="btn small example" data-w="TTS" data-r="てぃーてぃーえす">TTS → てぃーてぃーえす</button>
+      <button type="button" class="btn small example" data-w="日本橋" data-r="にほんばし">日本橋 → にほんばし</button>
+    </div>
+    <div class="row wrap">
+      <button type="button" class="btn primary" id="d-save">登録・更新</button>
+      <button type="button" class="btn" id="d-refresh">一覧を更新</button>
+    </div>
+    <div class="statusbox" id="d-status">辞書を読み込みます…</div>
+    <table class="table" id="d-table"><thead><tr><th>表記</th><th>読み方</th><th></th></tr></thead><tbody></tbody></table>
+    <p class="hint"><b>置き換えのルール</b>：文章中の一致する部分を置換します。長い表記を優先し、置換後の文字は再置換しません。短い表記は別の単語にも一致するため、音声作成タブのプレビューで確認してください。声の説明や元の入力文は変更しません。</p>
+  </div>
+</section>
+
+<!-- ================= オプション ================= -->
+<section id="tab-options" class="tabpanel" hidden>
+  <div class="panel wide">
+    <h2>オプション設定</h2>
+    <p>変更後は「設定を保存」を押してください。</p>
+    <div class="opt">
+      <h3>画面の配色</h3>
+      <select id="o-theme" data-opt="theme"><option value="light">ライト</option><option value="dark">ダーク</option><option value="system">PCの設定に合わせる</option></select>
+      <p class="hint">選択するとすぐに試せます。保存すると次回にも反映します。</p>
+    </div>
+    <div class="opt">
+      <h3>入力の復元</h3>
+      <label class="check"><input type="checkbox" id="o-restore_input" data-opt="restore_input"> 前回の入力を復元する</label>
+      <p class="hint">お手本の音声は再選択してください。辞書とオプションは常に保持します。</p>
+    </div>
+    <div class="opt">
+      <h3>モデルの読み込み・メモリ（RAM）の節約</h3>
+      <label class="check"><input type="checkbox" id="o-preload_model" data-opt="preload_model"> 起動したら、使うモデルを先に読み込んでおく</label>
+      <p class="hint">最初の生成の待ち時間が短くなります。</p>
+      <label class="check"><input type="checkbox" id="o-unload_after" data-opt="unload_after"> 生成が終わるたびにモデルもメモリから解放する（次の生成は読み込みのぶん遅くなります）</label>
+      <p class="hint">RAMが足りないときだけONにしてください。</p>
+    </div>
+    <div class="opt">
+      <h3>音声の自動保存先</h3>
+      <label class="check"><input type="checkbox" id="o-auto_export" data-opt="auto_export"> 生成した音声を自動保存する</label>
+      <p class="hint">OFFでも内部の試聴用音声は保持され、ダウンロードできます。保存は生成と並行して裏で行うため、結果の表示は待たされません。</p>
+      <label class="check"><input type="checkbox" id="o-custom_output" data-opt="custom_output"> 保存先を指定する（OFF：Easy-Irodori-TTS_v1.2-colab/outputs/exports）</label>
+      <div class="field"><label for="o-output_dir">保存先フォルダ</label><input type="text" id="o-output_dir" data-opt="output_dir"></div>
+      <p class="hint">Googleドライブに保存するには、ノートブックでドライブを接続し、例：<code>/content/drive/MyDrive/IrodoriTTS</code> のようにフルパスで指定します。</p>
+    </div>
+    <div class="opt">
+      <h3>保存するファイル名</h3>
+      <label class="check"><input type="checkbox" id="o-custom_pattern" data-opt="custom_pattern"> 名前の付け方を指定する</label>
+      <div class="field"><label for="o-pattern">名前の付け方</label><input type="text" id="o-pattern" data-opt="pattern"></div>
+      <div class="row wrap"><button type="button" class="btn small token" data-t="$連番$">$連番$</button><button type="button" class="btn small token" data-t="$日付$">$日付$</button><button type="button" class="btn small token" data-t="$テキスト$">$テキスト$</button></div>
+      <div class="field"><label>名前の例</label><input type="text" id="o-example" readonly></div>
+      <label class="check"><input type="checkbox" id="o-txt" data-opt="txt"> 原文をTXTでも自動保存する</label>
+    </div>
+    <div class="opt">
+      <h3>WAVの形式</h3>
+      <select id="o-wav_format" data-opt="wav_format"></select>
+      <p class="hint">画面で再生するファイルと保存・ZIPのファイルに共通で使います。容量が小さいほど表示が速くなります。</p>
+    </div>
+    <div class="opt">
+      <h3>内部音声の整理</h3>
+      <p class="hint">内部の試聴用音声を確認して削除します（Colabにはごみ箱がありません）。必要な音声は先に保存してください。元のお手本・書き出し済み音声は対象外です。</p>
+      <div class="row wrap"><button type="button" class="btn" id="c-inspect">対象の一覧と容量を確認</button><button type="button" class="btn danger" id="c-delete" disabled>確認した音声を削除</button></div>
+      <textarea id="c-list" readonly rows="5" aria-label="整理対象"></textarea>
+    </div>
+    <div class="row"><button type="button" class="btn primary" id="o-save">設定を保存</button><span id="o-status" class="hint">保存済み</span></div>
+  </div>
+</section>
+
+<!-- ================= クレジット ================= -->
+<section id="tab-credits" class="tabpanel" hidden>
+  <div class="panel wide credits">
+    <p id="credit-line" hidden></p>
+    <p>音声合成エンジン・ベースモデル：<b><a href="https://github.com/Aratako/Irodori-TTS" target="_blank" rel="noopener">Aratako</a></b><br>
+    Animeモデル：<b><a href="https://huggingface.co/phasefield-audio/Irodori-TTS-v4.1-Anime" target="_blank" rel="noopener">phasefield-audio</a></b><br>
+    MFモデル：<b><a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF" target="_blank" rel="noopener">Aratako / Irodori-TTS-v4.1-Small-MF</a></b><br>
+    Largeモデル：<b><a href="https://huggingface.co/Aratako/Irodori-TTS-v4-Large" target="_blank" rel="noopener">Aratako / Irodori-TTS-v4-Large</a></b></p>
+    <h3>ライセンス: <a href="https://licenses.opensource.jp/MIT/MIT.html" target="_blank" rel="noopener">MIT License</a></h3>
+    <p>Largeモデルは<a href="https://ai.google.dev/gemma/terms" target="_blank" rel="noopener">Gemma利用規約</a>と<a href="https://ai.google.dev/gemma/prohibited_use_policy" target="_blank" rel="noopener">禁止用途ポリシー</a>に従います。</p>
+    <h3>禁止事項・免責事項</h3>
+    <ul>
+      <li><b>本人の同意なしに声を複製して公開したり、なりすまし等の悪用はしないでください。</b></li>
+      <li><b>人をだます目的での使用や誤情報の拡散等に使用するのも厳禁です。</b></li>
+      <li>参照音声を使わない場合であっても、偶然実在の人物に似た音声となる可能性があります。</li>
+      <li>生成物の利用は、利用者の責任で適用される法令・規則に従ってください。</li>
+      <li>ユーザーは生成音声の使用に関するリスクと責任を負うものとします。</li>
+      <li>本ノートブックは「現状のまま」提供され、開発者は一切の責任を負いません</li>
+    </ul>
+    <p>上記のほかにも
+    <a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small#license--ethical-restrictions" target="_blank" rel="noopener">ベースモデルの利用条件</a>・
+    <a href="https://huggingface.co/phasefield-audio/Irodori-TTS-v4.1-Anime#license" target="_blank" rel="noopener">Animeモデルの利用条件</a>をご確認ください。</p>
+  </div>
+</section>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js" defer></script>
+</body>
+</html>
